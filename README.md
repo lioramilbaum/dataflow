@@ -1,65 +1,64 @@
 # dataflow
 
-Large-scale data processing on Kubernetes using Spark, Volcano, and Cluster API.
+Large-scale data processing on Kubernetes using Spark and Volcano.
 
-## Step 1: Local cluster with CAPD
+## Step 1: Local kind cluster
 
-Provisions a Kubernetes workload cluster locally via [Cluster API Provider Docker (CAPD)](https://cluster-api.sigs.k8s.io/user/quick-start).
-Infrastructure is defined as typed Python code using [Pulumi Kubernetes Provider Extensions](https://www.pulumi.com/blog/kubernetes-crds-as-provider-extensions/) — no bash scripts.
+A single local [kind](https://kind.sigs.k8s.io/) cluster named `dataflow`. The name is set by `CLUSTER` in `Makefile`. Its nodes are defined in `infra/kind-config.yaml` (see [Changing the node count](#changing-the-node-count)).
 
 ### Prerequisites
 
-- Docker Desktop (≥ 6 GB memory, default Docker socket at `/var/run/docker.sock`)
-- [kind](https://kind.sigs.k8s.io/) ≥ 0.33
-- [clusterctl](https://cluster-api.sigs.k8s.io/user/quick-start#install-clusterctl) v1.14.x
-- [Pulumi CLI](https://www.pulumi.com/docs/install/) ≥ 3.255.0
-- uv ≥ 0.5 (Python 3.14 fetched automatically by uv)
+- Docker Desktop
+- [kind](https://kind.sigs.k8s.io/) at the exact version set by `KIND_VERSION` in `Makefile`
+- [kubectl](https://kubernetes.io/docs/tasks/tools/)
 
 ### Quickstart
 
 ```sh
-# 1. Download CAPI CRD manifests (only needed when bumping CAPI_VERSION)
-make crds
-
-# 2. Create the CAPI management cluster
-make mgmt-up
-
-# 3. Generate typed provider extension SDKs from CRDs
-make sdk-init   # run once; populates Pulumi.yaml packages: block
-make sdk        # run after every CAPI version bump
-
-# 4. Init Pulumi stack (local backend)
-pulumi login --local   # state stored in ~/.pulumi
-pulumi -C providers/capd stack init dev
-
-# 5. Deploy the workload cluster
+# Create the cluster, check that all nodes are Ready and CoreDNS is Available, then delete it
 make test
+```
+
+### Keep the cluster running
+
+```sh
+# 1. Create the cluster (writes ./dataflow.kubeconfig)
 make up
 
-# 6. Get the kubeconfig (macOS: kind rewrites the server address)
-make kubeconfig
-kubectl --kubeconfig dataflow-dev.kubeconfig get nodes
+# 2. Check that all nodes are Ready and CoreDNS is Available
+make check
 
-# 7. Tear down
-make destroy
-make mgmt-down
+# 3. Point kubectl at the cluster
+export KUBECONFIG=$PWD/dataflow.kubeconfig
+kubectl get nodes
+
+# 4. Tear down
+make down
 ```
+
+### Notes
+
+- `make test` fails and changes nothing if a cluster named `dataflow` already exists (not when run with `-i`, see below). Run `make down` first. `make check` only works for an existing cluster if `make up` created it from this directory, because it reads `./dataflow.kubeconfig`.
+- `make test` deletes the cluster when a check fails or the run is interrupted during the checks.
+- `make -i` (`--ignore-errors`) is not supported with `make test`. A failed `up` would be ignored, and `test` would then delete a cluster that already existed.
+- If you interrupt `make test` during cluster creation or deletion, run `make down`.
+
+### Changing the node count
+
+The node count is set in two places that must change together: `NODES` in `Makefile` and the node entries in `infra/kind-config.yaml`. `make check` (and so `make test`) fails if the cluster's node count does not match `NODES`.
 
 ### Layout
 
 ```text
-infra/management/     # kind config for the CAPI management cluster
-providers/capd/       # Pulumi project: provider extension + cluster stack
-  crds/               # vendored CAPI CRD manifests (inputs to pulumi package add)
-  sdks/               # generated Python SDKs pulumi_capi/pulumi_capd (gitignored)
-  dataflow_capd/      # Cluster component + CNI helpers
-  __main__.py         # Pulumi entrypoint
-  tests/              # pytest + mock-based unit tests
+infra/kind-config.yaml   # kind cluster config (node count and node image)
+Makefile                 # up, check, test, down
 ```
 
-### Bumping the CAPI version
+### Bumping versions
 
-1. Update `CAPI_VERSION` in `Makefile`
-2. `make crds` to download new CRD manifests
-3. `make sdk-init` to regenerate the provider extensions
-4. `make crds sdk-init sdk test` to rebuild and verify
+The Renovate configuration in `renovate.json` is intended to track `KIND_VERSION` in `Makefile` and the node image tag and digest in `infra/kind-config.yaml`. This has not yet been verified.
+
+The kind version and the node image are tracked as separate dependencies, so a kind bump and a node image bump may arrive in the same PR. Before merging a change to either one:
+
+1. Check that every `image:` value in `infra/kind-config.yaml` (both the tag and the `sha256` digest) is listed in the release notes of the pinned kind version.
+2. If any image is not listed, update the images in that PR to listed ones before merging.
