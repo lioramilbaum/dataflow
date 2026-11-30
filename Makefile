@@ -1,55 +1,40 @@
-CAPI_VERSION  := v1.14.4
-PULUMI_K8S_VERSION := 4.35.0
-MGMT          := capi-mgmt
-PROJECT       := providers/capd
-CRD_DIR       := $(PROJECT)/crds/cluster-api-$(CAPI_VERSION)
-BASE_URL      := https://github.com/kubernetes-sigs/cluster-api/releases/download/$(CAPI_VERSION)
+CLUSTER         := dataflow
+KIND_VERSION    := v0.33.0
+KIND_CONFIG     := infra/kind-config.yaml
+KUBECONFIG_FILE := $(CURDIR)/dataflow.kubeconfig
+# Must match the number of nodes in $(KIND_CONFIG). Change both together.
+NODES           := 3
 
-.PHONY: crds mgmt-up mgmt-down sdk-init sdk test preview up destroy kubeconfig
+# An empty value makes kind or kubectl fall back to defaults (e.g. ~/.kube/config
+# or another cluster), so refuse to run instead.
+_required := $(foreach v,CLUSTER KIND_VERSION KIND_CONFIG KUBECONFIG_FILE NODES,$(if $(strip $($(v))),,$(error $(v) must not be empty)))
 
-crds:
-	mkdir -p $(CRD_DIR)
-	curl -fsSL $(BASE_URL)/core-components.yaml -o $(CRD_DIR)/core-components.yaml
-	curl -fsSL $(BASE_URL)/bootstrap-components.yaml -o $(CRD_DIR)/bootstrap-components.yaml
-	curl -fsSL $(BASE_URL)/control-plane-components.yaml -o $(CRD_DIR)/control-plane-components.yaml
-	curl -fsSL $(BASE_URL)/infrastructure-components-development.yaml -o $(CRD_DIR)/infrastructure-components-development.yaml
-
-mgmt-up:
-	kind create cluster --config infra/management/kind-config.yaml
-	clusterctl init \
-	  --core cluster-api:$(CAPI_VERSION) \
-	  --bootstrap kubeadm:$(CAPI_VERSION) \
-	  --control-plane kubeadm:$(CAPI_VERSION) \
-	  --infrastructure docker:$(CAPI_VERSION) \
-	  --wait-providers
-
-mgmt-down:
-	kind delete cluster --name $(MGMT)
-
-sdk-init:
-	cd $(PROJECT) && pulumi package add kubernetes@$(PULUMI_K8S_VERSION) \
-	  --extension "name=capi version=$(CAPI_VERSION:v%=%) \
-	  crd-manifest=crds/cluster-api-$(CAPI_VERSION)/core-components.yaml \
-	  crd-manifest=crds/cluster-api-$(CAPI_VERSION)/bootstrap-components.yaml \
-	  crd-manifest=crds/cluster-api-$(CAPI_VERSION)/control-plane-components.yaml"
-	cd $(PROJECT) && pulumi package add kubernetes@$(PULUMI_K8S_VERSION) \
-	  --extension "name=capd version=$(CAPI_VERSION:v%=%) \
-	  crd-manifest=crds/cluster-api-$(CAPI_VERSION)/infrastructure-components-development.yaml"
-
-sdk:
-	cd $(PROJECT) && pulumi install
-
-test:
-	cd $(PROJECT) && uv run pyright && uv run pytest
-
-preview:
-	pulumi -C $(PROJECT) -s dev preview
+.PHONY: up check test down
 
 up:
-	pulumi -C $(PROJECT) -s dev up
+	@if ! kind version 2>/dev/null | grep -Eq '^kind $(KIND_VERSION) '; then \
+	  echo "error: kind $(KIND_VERSION) is required, installed: $$(kind version 2>/dev/null || echo none)"; \
+	  exit 1; \
+	fi
+	kind create cluster --name $(CLUSTER) --config "$(KIND_CONFIG)" --kubeconfig "$(KUBECONFIG_FILE)" --wait 3m
 
-destroy:
-	pulumi -C $(PROJECT) -s dev destroy
+check:
+	kubectl --kubeconfig "$(KUBECONFIG_FILE)" wait --for=condition=Ready nodes --all --timeout=180s
+	kubectl --kubeconfig "$(KUBECONFIG_FILE)" -n kube-system wait --for=condition=Available deployment/coredns --timeout=180s
+	nodes=$$(kubectl --kubeconfig "$(KUBECONFIG_FILE)" get nodes --no-headers) || exit 1; \
+	  count=$$(printf '%s\n' "$$nodes" | grep -c . | tr -d '[:space:]'); \
+	  [ "$$count" = "$(strip $(NODES))" ] || { echo "expected $(NODES) nodes, got $$count"; exit 1; }
 
-kubeconfig:
-	kind get kubeconfig --name dataflow-dev > dataflow-dev.kubeconfig
+# Create the cluster, check it, then delete it. The delete also runs when a check
+# fails or the run gets HUP, INT or TERM during the checks. An interrupt during up
+# or down can leave the cluster, so run make down. If a cluster named $(CLUSTER)
+# already exists, up fails and that cluster is left alone. Under -i
+# (--ignore-errors) the failure is ignored and down deletes that cluster.
+test: up
+	@trap : HUP INT TERM; status=0; \
+	  $(MAKE) --no-print-directory check || status=$$?; \
+	  $(MAKE) --no-print-directory down || status=1; \
+	  exit $$status
+
+down:
+	kind delete cluster --name $(CLUSTER) --kubeconfig "$(KUBECONFIG_FILE)"

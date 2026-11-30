@@ -7,24 +7,14 @@
       "managerFilePatterns": [
         "/^Makefile$/"
       ],
-      "matchStrings": ["CAPI_VERSION\\s*:=\\s*(?<currentValue>v[\\d.]+)"],
-      "depNameTemplate": "kubernetes-sigs/cluster-api",
+      "matchStrings": ["KIND_VERSION\\s*:=\\s*(?<currentValue>v[\\d.]+)"],
+      "depNameTemplate": "kubernetes-sigs/kind",
       "datasourceTemplate": "github-releases"
     },
     {
       "customType": "regex",
       "managerFilePatterns": [
-        "/^Makefile$/"
-      ],
-      "matchStrings": ["PULUMI_K8S_VERSION\\s*:=\\s*(?<currentValue>[\\d.]+)"],
-      "depNameTemplate": "pulumi/pulumi-kubernetes",
-      "datasourceTemplate": "github-releases",
-      "extractVersionTemplate": "^v(?<version>.*)$"
-    },
-    {
-      "customType": "regex",
-      "managerFilePatterns": [
-        "/^infra/management/kind-config\\.yaml$/"
+        "/^infra/kind-config\\.yaml$/"
       ],
       "matchStrings": [
         "image: kindest/node:(?<currentValue>v[\\d.]+)@(?<currentDigest>sha256:[a-f0-9]+)"
