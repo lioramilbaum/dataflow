@@ -1,0 +1,40 @@
+name: CI
+on:
+  pull_request:
+  push: { branches: [main] }
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  test:
+    name: make test            # must stay in sync with the branch-protection required check `make test`; renaming this job orphans that check
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Read pinned kind and kubectl versions
+        id: versions
+        run: |
+          set -euo pipefail
+          # shellcheck disable=SC2016 # $(KIND_VERSION) is for make, not the shell
+          kind_version=$(make -s --no-print-directory --eval='print-kind-version: ; @echo $(KIND_VERSION)' print-kind-version)
+          [ -n "$kind_version" ] && [ "$(printf '%s\n' "$kind_version" | wc -l)" -eq 1 ] || { echo "expected one KIND_VERSION, got: $kind_version"; exit 1; }
+          k8s_version=$(sed -nE 's/.*image: kindest\/node:(v[0-9.]+)@.*/\1/p' infra/kind-config.yaml | sort -u)
+          [ -n "$k8s_version" ] && [ "$(printf '%s\n' "$k8s_version" | wc -l)" -eq 1 ] || { echo "expected one kindest/node tag, got: $k8s_version"; exit 1; }
+          {
+            echo "kind=$kind_version"
+            echo "kubectl=$k8s_version"
+          } >> "$GITHUB_OUTPUT"
+      - name: Install pinned kind and kubectl
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          install_only: true
+          ignore_failed_clean: true # defensive: the post-step only runs 'docker rm -f kind-registry'; don't fail the job if docker errors there
+          version: ${{ steps.versions.outputs.kind }}
+          kubectl_version: ${{ steps.versions.outputs.kubectl }}
+      - run: kind version && kubectl version --client
+      - run: make test
