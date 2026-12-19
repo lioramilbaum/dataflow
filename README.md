@@ -47,11 +47,16 @@ make down
 
 The node count is set in two places that must change together: `NODES` in `Makefile` and the node entries in `infra/kind-config.yaml`. `make check` (and so `make test`) fails if the cluster's node count does not match `NODES`.
 
+### Continuous integration
+
+`.github/workflows/ci.yaml` runs `make test` on every pull request and on every push to `main`. The `make test` check must pass before a pull request can be merged into `main`.
+
 ### Layout
 
 ```text
-infra/kind-config.yaml   # kind cluster config (node count and node image)
-Makefile                 # up, check, test, down
+.github/workflows/ci.yaml # runs make test on pull requests and pushes to main
+infra/kind-config.yaml    # kind cluster config (node count and node image)
+Makefile                  # up, check, test, down
 ```
 
 ### Bumping versions
